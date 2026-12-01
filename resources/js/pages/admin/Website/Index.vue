@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { confirmAction, modalAlert, useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -20,7 +20,7 @@ import {
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link } from '@inertiajs/vue3';
 import { ArrowDown, ArrowUp, ExternalLink, Plus, Trash2 } from 'lucide-vue-next';
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Tampilan Website', href: '/admin/website' }];
 
@@ -32,7 +32,7 @@ interface Field {
     plain?: boolean; // sama untuk semua bahasa
     hint?: string;
 }
-type ImageKey = 'logo_image' | 'intro_image' | 'hero_media_file';
+type ImageKey = 'logo_image' | 'intro_image' | 'hero_video_file' | 'hero_image_file';
 interface Group {
     title: string;
     description?: string;
@@ -40,7 +40,7 @@ interface Group {
     image?: { key: 'logo_image' | 'intro_image'; label: string; hint: string };
     heroMedia?: boolean;
 }
-type TabId = 'brand' | 'stats' | 'intro' | 'why' | 'process';
+type TabId = 'brand' | 'stats' | 'intro' | 'why' | 'process' | 'about';
 
 const tabs: { id: TabId; label: string; groups: Group[] }[] = [
     {
@@ -147,6 +147,22 @@ const tabs: { id: TabId; label: string; groups: Group[] }[] = [
         ],
     },
     {
+        id: 'about',
+        label: 'Halaman About',
+        groups: [
+            {
+                title: 'Tentang logo',
+                description:
+                    'Tampil di halaman About, setelah Visi & Misi, bersama logo perusahaan. Kosongkan judul dan isi (serta makna logo) agar bagian ini tidak tampil.',
+                fields: [
+                    { key: 'about_logo_label', label: 'Label kecil' },
+                    { key: 'about_logo_title', label: 'Judul', hint: 'Contoh: Filosofi di Balik Logo Kami' },
+                    { key: 'about_logo_text', label: 'Filosofi / cerita logo', kind: 'textarea' },
+                ],
+            },
+        ],
+    },
+    {
         id: 'process',
         label: 'Proses',
         groups: [
@@ -163,13 +179,46 @@ const tabs: { id: TabId; label: string; groups: Group[] }[] = [
 ];
 
 const activeTab = ref<TabId>('brand');
+
+/* ---------- Validasi inline ---------- */
+const errors = ref<Record<string, string[]>>({});
+const invalid = 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/25';
+const firstErr = (...keys: string[]): string | undefined => keys.map((k) => errors.value[k]?.[0]).find(Boolean);
+/** Pesan untuk satu kolom teks pada bahasa yang sedang diedit. */
+const fieldErr = (f: { key: string; plain?: boolean }) => (f.plain ? firstErr(`settings.${f.key}`) : firstErr(`settings.${f.key}_${editLang.value}`, `settings.${f.key}`));
+/** Pesan untuk satu baris daftar (keunggulan / proses / makna logo). */
+const itemErr = (prefix: string, i: number): string | undefined => {
+    const hit = Object.keys(errors.value).find((k) => k.startsWith(`${prefix}.${i}.`));
+    return hit ? errors.value[hit][0] : undefined;
+};
+const tabForKey = (key: string): TabId => {
+    if (key.startsWith('why_choose_us') || /settings\.why_/.test(key)) return 'why';
+    if (key.startsWith('process_steps') || /settings\.process_/.test(key)) return 'process';
+    if (key.startsWith('logo_meanings') || /settings\.about_logo/.test(key)) return 'about';
+    if (/settings\.stat/.test(key)) return 'stats';
+    if (/settings\.(intro|featured|footer)/.test(key) || key === 'intro_image') return 'intro';
+    return 'brand';
+};
+async function showErrors(errs: Record<string, string[]>) {
+    errors.value = errs;
+    notice.value = { type: 'error', text: 'Ada isian yang belum benar. Periksa kolom yang ditandai merah.' };
+    const first = Object.keys(errs)[0];
+    if (first) {
+        activeTab.value = tabForKey(first);
+        const lang = first.match(/_(en|id)(\.|$)/);
+        if (lang) editLang.value = lang[1] as Lang;
+        await nextTick();
+        document.querySelector('[aria-invalid="true"], [data-field-error]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
 const editLang = ref<Lang>('en');
 const otherLangLabel = () => (editLang.value === 'en' ? 'Indonesia' : 'English');
 
 /* ---------- State ---------- */
 const loading = ref(true);
+const loadFailed = ref(false);
 const saving = ref(false);
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 
 const texts = reactive<Record<Lang, Record<string, string>>>({ en: { ...defaultTexts.en }, id: { ...defaultTexts.id } });
 const plain = reactive<Record<string, string>>({ ...defaultPlain });
@@ -183,11 +232,13 @@ interface Item {
 }
 const whyItems = ref<Item[]>([]);
 const steps = ref<Item[]>([]);
+const logoMeanings = ref<Item[]>([]);
 
-const previews = reactive<Record<ImageKey, string | null>>({ logo_image: null, intro_image: defaultIntroImage, hero_media_file: null });
-const previewIsVideo = reactive<Record<ImageKey, boolean>>({ logo_image: false, intro_image: false, hero_media_file: false });
-const files = reactive<Record<ImageKey, File | null>>({ logo_image: null, intro_image: null, hero_media_file: null });
-const removed = reactive<Record<ImageKey, boolean>>({ logo_image: false, intro_image: false, hero_media_file: false });
+const NO_FILES = { logo_image: null, intro_image: null, hero_video_file: null, hero_image_file: null };
+const previews = reactive<Record<ImageKey, string | null>>({ ...NO_FILES, intro_image: defaultIntroImage });
+const previewIsVideo = reactive<Record<ImageKey, boolean>>({ logo_image: false, intro_image: false, hero_video_file: false, hero_image_file: false });
+const files = reactive<Record<ImageKey, File | null>>({ ...NO_FILES });
+const removed = reactive<Record<ImageKey, boolean>>({ logo_image: false, intro_image: false, hero_video_file: false, hero_image_file: false });
 
 const isVideoUrl = (url?: string | null) => !!url && /\.(mp4|webm|ogg)(\?.*)?$/i.test(url);
 
@@ -219,13 +270,20 @@ function applyPayload(data: { settings: Record<string, string | null> | []; why_
         }
     }
     for (const key of PLAIN_KEYS) plain[key] = s[key] ?? defaultPlain[key];
-    if (!s.hero_media_url && s.hero_video_url) plain.hero_media_url = String(s.hero_video_url); // pengaturan versi lama
 
     // File
     previews.logo_image = imageUrl(s.logo_image);
     previews.intro_image = imageUrl(s.intro_image) ?? defaultIntroImage;
-    previews.hero_media_file = imageUrl(s.hero_media_file);
-    previewIsVideo.hero_media_file = isVideoUrl(s.hero_media_file);
+    // Hero: video & foto punya tempat sendiri. Format lama (satu tempat) dibaca ke tempat yang sesuai.
+    const legacyFile = s.hero_media_file;
+    const legacyUrl = s.hero_media_url;
+    const videoFile = s.hero_video_file || (isVideoUrl(legacyFile) ? legacyFile : null);
+    const imageFile = s.hero_image_file || (legacyFile && !isVideoUrl(legacyFile) ? legacyFile : null);
+    previews.hero_video_file = imageUrl(videoFile);
+    previews.hero_image_file = imageUrl(imageFile);
+    previewIsVideo.hero_video_file = true;
+    plain.hero_video_url = s.hero_video_url || (isVideoUrl(legacyUrl) ? String(legacyUrl) : '');
+    plain.hero_image_url = s.hero_image_url || (legacyUrl && !isVideoUrl(legacyUrl) ? String(legacyUrl) : '');
     (Object.keys(files) as ImageKey[]).forEach((k) => {
         files[k] = null;
         removed[k] = false;
@@ -235,19 +293,31 @@ function applyPayload(data: { settings: Record<string, string | null> | []; why_
     whyItems.value = (parseList(s.why_items) ?? (data.why_choose_us.length ? data.why_choose_us : defaultWhyChooseUs)).map(normalize);
     // Proses
     steps.value = (parseList(s.process_steps) ?? defaultProcessSteps).map(normalize);
+    // Makna logo
+    logoMeanings.value = (parseList(s.logo_meanings) ?? []).map(normalize);
+
+    // Jenis yang tampil: pakai yang tersimpan, atau tebak dari media yang ada
+    const hasVideo = !!(videoFile || plain.hero_video_url);
+    const hasImage = !!(imageFile || plain.hero_image_url);
+    plain.hero_media_type = s.hero_media_type === 'video' || s.hero_media_type === 'image' ? String(s.hero_media_type) : hasVideo && !hasImage ? 'video' : 'image';
 }
 
-onMounted(async () => {
+async function load() {
+    loading.value = true;
+    loadFailed.value = false;
     try {
         const res = await api.get<{ data: any }>('/website-settings');
         applyPayload(res.data);
     } catch (e) {
-        notice.value = { type: 'error', text: errorMessage(e) };
-        applyPayload({ settings: {}, why_choose_us: [] });
+        // Form tidak ditampilkan agar tidak ada teks bawaan yang tersimpan menimpa data asli.
+        loadFailed.value = true;
+        modalAlert({ icon: 'error', title: 'Data tidak dapat dimuat', text: `${errorMessage(e)} Pengaturan Anda aman, tidak ada yang diubah. Coba muat ulang.`, confirmText: 'Mengerti' });
     } finally {
         loading.value = false;
     }
-});
+}
+
+onMounted(load);
 
 onBeforeUnmount(() => {
     Object.values(previews).forEach((p) => p?.startsWith('blob:') && URL.revokeObjectURL(p));
@@ -280,15 +350,32 @@ function onFile(key: ImageKey, e: Event) {
     previews[key] = URL.createObjectURL(file);
     previewIsVideo[key] = file.type.startsWith('video/');
 }
-function removeFile(key: ImageKey) {
+async function removeFile(key: ImageKey) {
+    const ok = await confirmAction({
+        title: 'Hapus file ini?',
+        text: 'File akan benar-benar dihapus setelah Anda menekan “Simpan perubahan”.',
+        confirmText: 'Ya, hapus',
+        danger: true,
+    });
+    if (!ok) return;
+    if (previews[key]?.startsWith('blob:')) URL.revokeObjectURL(previews[key]!);
     files[key] = null;
     removed[key] = true;
     previews[key] = key === 'intro_image' ? defaultIntroImage : null;
     previewIsVideo[key] = false;
 }
 
-const heroPreview = () => previews.hero_media_file || plain.hero_media_url || null;
-const heroPreviewIsVideo = () => (previews.hero_media_file ? previewIsVideo.hero_media_file : isVideoUrl(plain.hero_media_url));
+const heroSlot = () => (plain.hero_media_type === 'video' ? 'video' : 'image');
+const heroFileKey = (): ImageKey => (heroSlot() === 'video' ? 'hero_video_file' : 'hero_image_file');
+const heroUrlKey = () => (heroSlot() === 'video' ? 'hero_video_url' : 'hero_image_url');
+const heroPreview = () => previews[heroFileKey()] || plain[heroUrlKey()] || null;
+const heroAccept = () => (heroSlot() === 'video' ? 'video/mp4,video/webm' : 'image/jpeg,image/png,image/webp');
+const heroHas = (slot: 'video' | 'image') => !!((slot === 'video' ? previews.hero_video_file || plain.hero_video_url : previews.hero_image_file || plain.hero_image_url));
+
+/** Mengganti jenis HANYA mengubah yang tampil. Video dan foto yang sudah ada tidak dihapus. */
+function setHeroType(type: 'video' | 'image') {
+    plain.hero_media_type = type;
+}
 
 /* ---------- Daftar ---------- */
 function move<T>(list: T[], from: number, to: number) {
@@ -300,17 +387,33 @@ const emptyItem = (): Item => ({ title_en: '', description_en: '', title_id: '',
 
 /* ---------- Simpan ---------- */
 async function save() {
-    notice.value = null;
+    errors.value = {};
 
-    const blank = (list: Item[]) => list.findIndex((i) => !i.title_en.trim() && !i.title_id.trim());
-    const wi = blank(whyItems.value);
-    const si = blank(steps.value);
-    if (wi >= 0 || si >= 0) {
-        notice.value = {
-            type: 'error',
-            text: wi >= 0 ? `Poin keunggulan ${wi + 1} belum punya judul. Isi judul atau hapus poinnya.` : `Langkah proses ${si + 1} belum punya judul. Isi judul atau hapus langkahnya.`,
-        };
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    const problems: Record<string, string[]> = {};
+    const add = (key: string, message: string) => (problems[key] = [message]);
+
+    const needTitle = (list: Item[], prefix: string, what: string) =>
+        list.forEach((item, i) => {
+            if (!item.title_en.trim() && !item.title_id.trim()) add(`${prefix}.${i}.title`, `Isi judul ${what} ini (minimal satu bahasa) atau hapus.`);
+        });
+    needTitle(whyItems.value, 'why_choose_us', 'poin');
+    needTitle(steps.value, 'process_steps', 'langkah');
+    needTitle(logoMeanings.value, 'logo_meanings', 'makna');
+
+    // Hero: tiap tempat harus berisi jenis yang benar
+    const videoLink = (plain.hero_video_url || '').trim();
+    const imageLink = (plain.hero_image_url || '').trim();
+    if (videoLink && !isVideoUrl(videoLink)) add('settings.hero_video_url', 'Link video harus berakhiran .mp4, .webm, atau .ogg.');
+    if (imageLink && isVideoUrl(imageLink)) add('settings.hero_image_url', 'Ini link video. Tempel di bagian Video, bukan Foto.');
+    const vf = files.hero_video_file;
+    const pf = files.hero_image_file;
+    if (vf && !vf.type.startsWith('video/')) add('hero_video_file', 'File harus berupa video (MP4 atau WebM).');
+    else if (vf && vf.size > 50 * 1024 * 1024) add('hero_video_file', 'Ukuran video melebihi 50 MB.');
+    if (pf && !pf.type.startsWith('image/')) add('hero_image_file', 'File harus berupa foto (JPG, PNG, atau WebP).');
+    else if (pf && pf.size > 10 * 1024 * 1024) add('hero_image_file', 'Ukuran foto melebihi 10 MB.');
+
+    if (Object.keys(problems).length) {
+        await showErrors(problems);
         return;
     }
 
@@ -341,6 +444,8 @@ async function save() {
     appendList('why_choose_us', whyItems.value, true);
     fd.append('sync_process_steps', '1');
     appendList('process_steps', steps.value, false);
+    fd.append('sync_logo_meanings', '1');
+    appendList('logo_meanings', logoMeanings.value, false);
 
     try {
         const res = await api.post<{ message: string; data: any }>('/website-settings', fd);
@@ -348,14 +453,12 @@ async function save() {
         notice.value = { type: 'success', text: res.message };
     } catch (e) {
         if (e instanceof ApiError && e.status === 422) {
-            const first = Object.values(e.errors).flat().slice(0, 3).join(' ');
-            notice.value = { type: 'error', text: `Data belum valid. ${first}` };
+            await showErrors(e.errors);
         } else {
             notice.value = { type: 'error', text: errorMessage(e) };
         }
     } finally {
         saving.value = false;
-        window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 }
 
@@ -373,9 +476,14 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                 </Button>
             </PageHeader>
 
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <p v-if="loading" class="py-10 text-center text-muted-foreground">Memuat data...</p>
+
+            <div v-else-if="loadFailed" class="rounded-2xl border border-destructive/30 bg-destructive/5 p-8 text-center">
+                <p class="font-medium">Data tampilan website tidak dapat dimuat.</p>
+                <p class="mt-1 text-sm text-muted-foreground">Pengaturan Anda aman dan tidak diubah. Form disembunyikan agar tidak menimpa data yang ada.</p>
+                <Button class="mt-4" @click="load">Coba muat lagi</Button>
+            </div>
 
             <template v-else>
                 <!-- Bahasa yang diedit -->
@@ -437,10 +545,11 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                                         <div class="text-sm">
                                             <input type="file" accept="image/jpeg,image/png,image/webp" class="text-sm" @change="onFile(group.image.key, $event)" />
                                             <p class="mt-1 text-xs text-muted-foreground">{{ group.image.hint }}</p>
+                                            <p v-if="errors[group.image.key]" :class="ui.error" role="alert" data-field-error>{{ errors[group.image.key][0] }}</p>
                                             <button
                                                 v-if="previews[group.image.key] && (group.image.key === 'logo_image' || previews[group.image.key] !== defaultIntroImage)"
                                                 type="button"
-                                                class="mt-1 text-xs text-red-600 underline"
+                                                class="mt-1 text-xs text-destructive underline"
                                                 @click="removeFile(group.image.key)"
                                             >
                                                 Hapus gambar
@@ -449,29 +558,71 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                                     </div>
                                 </div>
 
-                                <!-- Latar hero: unggah atau link, video atau gambar -->
-                                <div v-if="group.heroMedia" class="rounded-lg border bg-muted/20 p-3 sm:col-span-2">
-                                    <span :class="ui.label">Latar hero (video atau gambar)</span>
+                                <!-- Latar hero: video & foto disimpan terpisah; yang tampil sesuai pilihan -->
+                                <div v-if="group.heroMedia" class="rounded-lg border bg-muted/30 p-4 sm:col-span-2">
+                                    <span :class="ui.label">Latar hero</span>
+
+                                    <div class="mb-2 inline-flex overflow-hidden rounded-lg border" role="radiogroup" aria-label="Jenis latar yang tampil">
+                                        <button
+                                            v-for="opt in [{ v: 'image', l: 'Foto' }, { v: 'video', l: 'Video' }] as const"
+                                            :key="opt.v"
+                                            type="button"
+                                            role="radio"
+                                            :aria-checked="plain.hero_media_type === opt.v"
+                                            class="px-5 py-1.5 text-sm transition"
+                                            :class="plain.hero_media_type === opt.v ? 'bg-primary font-medium text-primary-foreground' : 'bg-card hover:bg-muted'"
+                                            @click="setHeroType(opt.v)"
+                                        >
+                                            {{ opt.l }}
+                                        </button>
+                                    </div>
+                                    <p class="text-xs text-muted-foreground">
+                                        Pilih jenis yang <strong>tampil</strong> di website. Foto dan video disimpan terpisah, jadi berpindah pilihan tidak menghapus yang lain.
+                                    </p>
+                                    <p class="mb-3 mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                                        <span class="rounded-full px-2 py-0.5" :class="heroHas('image') ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'">Foto: {{ heroHas('image') ? 'tersimpan' : 'belum ada' }}</span>
+                                        <span class="rounded-full px-2 py-0.5" :class="heroHas('video') ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'">Video: {{ heroHas('video') ? 'tersimpan' : 'belum ada' }}</span>
+                                    </p>
+
                                     <div class="flex flex-col gap-4 sm:flex-row">
-                                        <div class="h-28 w-full shrink-0 overflow-hidden rounded-lg border bg-black/5 sm:w-48">
-                                            <video v-if="heroPreview() && heroPreviewIsVideo()" :key="heroPreview()!" :src="heroPreview()!" muted loop autoplay playsinline class="h-full w-full object-cover" />
+                                        <div class="h-28 w-full shrink-0 overflow-hidden rounded-lg border bg-muted sm:w-48">
+                                            <video v-if="heroPreview() && heroSlot() === 'video'" :key="heroPreview()!" :src="heroPreview()!" muted loop autoplay playsinline class="h-full w-full object-cover" />
                                             <img v-else-if="heroPreview()" :src="heroPreview()!" alt="Pratinjau latar hero" class="h-full w-full object-cover" />
-                                            <div v-else class="flex h-full items-center justify-center px-2 text-center text-xs text-muted-foreground">Memakai video bawaan</div>
+                                            <div v-else class="flex h-full items-center justify-center px-2 text-center text-xs text-muted-foreground">Memakai foto bawaan</div>
                                         </div>
                                         <div class="flex-1 space-y-3 text-sm">
                                             <div>
-                                                <label for="hero_media_file" class="mb-1 block text-xs font-medium">Unggah file</label>
-                                                <input id="hero_media_file" type="file" accept="video/mp4,video/webm,image/jpeg,image/png,image/webp" class="text-sm" @change="onFile('hero_media_file', $event)" />
-                                                <p class="mt-1 text-xs text-muted-foreground">Video MP4/WebM maks. 50 MB, atau gambar JPG/PNG/WebP. Video besar bisa ditolak server bila batas upload PHP kecil.</p>
-                                                <button v-if="previews.hero_media_file" type="button" class="mt-1 text-xs text-red-600 underline" @click="removeFile('hero_media_file')">Hapus file unggahan</button>
+                                                <label :for="heroFileKey()" class="mb-1 block text-xs font-medium">Unggah {{ heroSlot() === 'video' ? 'video' : 'foto' }}</label>
+                                                <input :id="heroFileKey()" type="file" :accept="heroAccept()" class="text-sm" :aria-invalid="!!errors[heroFileKey()]" @change="onFile(heroFileKey(), $event)" />
+                                                <p class="mt-1 text-xs text-muted-foreground">
+                                                    <template v-if="heroSlot() === 'video'">Video MP4 (H.264) atau WebM, maks. 50 MB.</template>
+                                                    <template v-else>JPG, PNG, atau WebP, maks. 10 MB. Disarankan lebar minimal 1920 px.</template>
+                                                </p>
+                                                <p v-if="errors[heroFileKey()]" :class="ui.error" role="alert" data-field-error>{{ errors[heroFileKey()][0] }}</p>
+                                                <button v-if="previews[heroFileKey()]" type="button" class="mt-1 text-xs text-destructive underline" @click="removeFile(heroFileKey())">
+                                                    Hapus {{ heroSlot() === 'video' ? 'video' : 'foto' }} yang diunggah
+                                                </button>
                                             </div>
                                             <div>
-                                                <label for="hero_media_url" class="mb-1 block text-xs font-medium">…atau tempel link</label>
-                                                <input id="hero_media_url" v-model="plain.hero_media_url" type="url" placeholder="https://contoh.com/video.mp4 atau https://contoh.com/foto.jpg" :class="ui.input" />
-                                                <p class="mt-1 text-xs text-muted-foreground">Link langsung ke file video (.mp4/.webm) atau gambar. Jika file diunggah, file itu yang dipakai. Kosongkan keduanya untuk video bawaan.</p>
+                                                <label :for="heroUrlKey()" class="mb-1 block text-xs font-medium">…atau tempel link {{ heroSlot() === 'video' ? 'video' : 'foto' }}</label>
+                                                <input
+                                                    :id="heroUrlKey()"
+                                                    :value="plain[heroUrlKey()]"
+                                                    type="url"
+                                                    :placeholder="heroSlot() === 'video' ? 'https://contoh.com/video.mp4' : 'https://contoh.com/foto.jpg'"
+                                                    :class="[ui.input, errors['settings.' + heroUrlKey()] ? invalid : '']"
+                                                    :aria-invalid="!!errors['settings.' + heroUrlKey()]"
+                                                    @input="plain[heroUrlKey()] = ($event.target as HTMLInputElement).value"
+                                                />
+                                                <p v-if="errors['settings.' + heroUrlKey()]" :class="ui.error" role="alert">{{ errors['settings.' + heroUrlKey()][0] }}</p>
+                                                <p v-else class="mt-1 text-xs text-muted-foreground">Jika file diunggah, file itu yang dipakai.</p>
                                             </div>
                                         </div>
                                     </div>
+
+                                    <p v-if="!heroHas(heroSlot())" class="mt-3 text-xs text-amber-700 dark:text-amber-400">
+                                        Belum ada {{ heroSlot() === 'video' ? 'video' : 'foto' }} tersimpan. Website memakai foto bawaan sampai Anda mengunggah atau menempel link.
+                                    </p>
                                 </div>
 
                                 <!-- Teks -->
@@ -481,8 +632,9 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                                         <span v-if="f.plain" class="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">semua bahasa</span>
                                         <span v-else class="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal uppercase text-muted-foreground">{{ editLang }}</span>
                                     </label>
-                                    <textarea v-if="f.kind === 'textarea'" :id="f.key" :value="getVal(f)" rows="3" :class="ui.input" @input="setVal(f, ($event.target as HTMLTextAreaElement).value)" />
-                                    <input v-else :id="f.key" :value="getVal(f)" type="text" :class="ui.input" @input="setVal(f, ($event.target as HTMLInputElement).value)" />
+                                    <textarea v-if="f.kind === 'textarea'" :id="f.key" :value="getVal(f)" rows="3" :class="[ui.input, fieldErr(f) ? invalid : '']" :aria-invalid="!!fieldErr(f)" @input="setVal(f, ($event.target as HTMLTextAreaElement).value)" />
+                                    <input v-else :id="f.key" :value="getVal(f)" type="text" :class="[ui.input, fieldErr(f) ? invalid : '']" :aria-invalid="!!fieldErr(f)" @input="setVal(f, ($event.target as HTMLInputElement).value)" />
+                                    <p v-if="fieldErr(f)" :class="ui.error" role="alert">{{ fieldErr(f) }}</p>
                                     <p v-if="f.hint" class="mt-1 text-xs text-muted-foreground">{{ f.hint }}</p>
                                 </div>
                             </div>
@@ -508,12 +660,13 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                                     <div class="flex gap-1">
                                         <Button type="button" variant="ghost" size="sm" :disabled="i === 0" aria-label="Naikkan" @click="move(whyItems, i, i - 1)"><ArrowUp class="size-4" /></Button>
                                         <Button type="button" variant="ghost" size="sm" :disabled="i === whyItems.length - 1" aria-label="Turunkan" @click="move(whyItems, i, i + 1)"><ArrowDown class="size-4" /></Button>
-                                        <Button type="button" variant="ghost" size="sm" aria-label="Hapus poin" @click="whyItems.splice(i, 1)"><Trash2 class="size-4 text-red-600" /></Button>
+                                        <Button type="button" variant="ghost" size="sm" aria-label="Hapus poin" @click="whyItems.splice(i, 1)"><Trash2 class="size-4 text-destructive" /></Button>
                                     </div>
                                 </div>
                                 <input :value="getItem(item, 'title')" type="text" placeholder="Judul poin" :class="ui.input" :aria-label="`Judul poin ${i + 1}`" @input="setItem(item, 'title', ($event.target as HTMLInputElement).value)" />
                                 <textarea :value="getItem(item, 'description')" rows="2" placeholder="Penjelasan singkat" :class="ui.input" :aria-label="`Penjelasan poin ${i + 1}`" @input="setItem(item, 'description', ($event.target as HTMLTextAreaElement).value)" />
-                                <p v-if="otherEmpty(item)" class="text-xs text-amber-600">Versi {{ otherLangLabel() }} belum diisi, website akan memakai versi {{ editLang === 'en' ? 'English' : 'Indonesia' }} sebagai gantinya.</p>
+                                <p v-if="itemErr('why_choose_us', i)" :class="ui.error" role="alert" data-field-error>{{ itemErr('why_choose_us', i) }}</p>
+                                <p v-if="otherEmpty(item)" class="text-xs text-amber-600 dark:text-amber-400">Versi {{ otherLangLabel() }} belum diisi, website akan memakai versi {{ editLang === 'en' ? 'English' : 'Indonesia' }} sebagai gantinya.</p>
                                 <label class="flex items-center gap-2 text-sm"><input v-model="item.is_active" type="checkbox" class="size-4 rounded border-input" /> Tampilkan di website</label>
                             </div>
                         </section>
@@ -538,12 +691,43 @@ const checker = 'background: repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0%
                                     <div class="flex gap-1">
                                         <Button type="button" variant="ghost" size="sm" :disabled="i === 0" aria-label="Naikkan" @click="move(steps, i, i - 1)"><ArrowUp class="size-4" /></Button>
                                         <Button type="button" variant="ghost" size="sm" :disabled="i === steps.length - 1" aria-label="Turunkan" @click="move(steps, i, i + 1)"><ArrowDown class="size-4" /></Button>
-                                        <Button type="button" variant="ghost" size="sm" aria-label="Hapus langkah" @click="steps.splice(i, 1)"><Trash2 class="size-4 text-red-600" /></Button>
+                                        <Button type="button" variant="ghost" size="sm" aria-label="Hapus langkah" @click="steps.splice(i, 1)"><Trash2 class="size-4 text-destructive" /></Button>
                                     </div>
                                 </div>
                                 <input :value="getItem(step, 'title')" type="text" placeholder="Judul langkah" :class="ui.input" :aria-label="`Judul langkah ${i + 1}`" @input="setItem(step, 'title', ($event.target as HTMLInputElement).value)" />
                                 <textarea :value="getItem(step, 'description')" rows="2" placeholder="Penjelasan singkat" :class="ui.input" :aria-label="`Penjelasan langkah ${i + 1}`" @input="setItem(step, 'description', ($event.target as HTMLTextAreaElement).value)" />
-                                <p v-if="otherEmpty(step)" class="text-xs text-amber-600">Versi {{ otherLangLabel() }} belum diisi, website akan memakai versi {{ editLang === 'en' ? 'English' : 'Indonesia' }} sebagai gantinya.</p>
+                                <p v-if="itemErr('process_steps', i)" :class="ui.error" role="alert" data-field-error>{{ itemErr('process_steps', i) }}</p>
+                                <p v-if="otherEmpty(step)" class="text-xs text-amber-600 dark:text-amber-400">Versi {{ otherLangLabel() }} belum diisi, website akan memakai versi {{ editLang === 'en' ? 'English' : 'Indonesia' }} sebagai gantinya.</p>
+                            </div>
+                        </section>
+
+                        <!-- Daftar makna logo -->
+                        <section v-if="tab.id === 'about'" :class="[ui.panel, 'p-4']">
+                            <div class="mb-3 flex items-center justify-between">
+                                <div>
+                                    <h2 class="font-medium">Makna logo <span class="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal uppercase text-muted-foreground">{{ editLang }}</span></h2>
+                                    <p class="text-xs text-muted-foreground">Opsional, maks. 6. Contoh: arti warna, bentuk, atau simbol pada logo. Ganti bahasa di atas untuk mengisi terjemahannya.</p>
+                                </div>
+                                <Button type="button" variant="outline" size="sm" :disabled="logoMeanings.length >= 6" @click="logoMeanings.push(emptyItem())">
+                                    <Plus class="size-4" /> Tambah makna
+                                </Button>
+                            </div>
+
+                            <p v-if="!logoMeanings.length" class="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Belum ada makna logo. Bagian ini bersifat opsional.</p>
+
+                            <div v-for="(step, i) in logoMeanings" :key="i" class="mb-3 flex flex-col gap-2 rounded-lg border p-3">
+                                <div class="flex items-center justify-between">
+                                    <span class="font-mono text-sm font-semibold text-muted-foreground">{{ String(i + 1).padStart(2, '0') }}</span>
+                                    <div class="flex gap-1">
+                                        <Button type="button" variant="ghost" size="sm" :disabled="i === 0" aria-label="Naikkan" @click="move(logoMeanings, i, i - 1)"><ArrowUp class="size-4" /></Button>
+                                        <Button type="button" variant="ghost" size="sm" :disabled="i === logoMeanings.length - 1" aria-label="Turunkan" @click="move(logoMeanings, i, i + 1)"><ArrowDown class="size-4" /></Button>
+                                        <Button type="button" variant="ghost" size="sm" aria-label="Hapus makna" @click="logoMeanings.splice(i, 1)"><Trash2 class="size-4 text-destructive" /></Button>
+                                    </div>
+                                </div>
+                                <input :value="getItem(step, 'title')" type="text" placeholder="Judul makna" :class="ui.input" :aria-label="`Judul makna ${i + 1}`" @input="setItem(step, 'title', ($event.target as HTMLInputElement).value)" />
+                                <textarea :value="getItem(step, 'description')" rows="2" placeholder="Penjelasan singkat" :class="ui.input" :aria-label="`Penjelasan makna ${i + 1}`" @input="setItem(step, 'description', ($event.target as HTMLTextAreaElement).value)" />
+                                <p v-if="itemErr('logo_meanings', i)" :class="ui.error" role="alert" data-field-error>{{ itemErr('logo_meanings', i) }}</p>
+                                <p v-if="otherEmpty(step)" class="text-xs text-amber-600 dark:text-amber-400">Versi {{ otherLangLabel() }} belum diisi, website akan memakai versi {{ editLang === 'en' ? 'English' : 'Indonesia' }} sebagai gantinya.</p>
                             </div>
                         </section>
                     </div>

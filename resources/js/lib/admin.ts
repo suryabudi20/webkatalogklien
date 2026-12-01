@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api';
+import { nextTick } from 'vue';
 
 /* ---------- Tipe data (sesuai tabel database) ---------- */
 export interface Category {
@@ -88,12 +89,22 @@ export const flash = {
     },
 };
 
-/** Class Tailwind untuk elemen form & tabel, supaya seragam di semua halaman. */
+/** Class Tailwind untuk elemen form & tabel, supaya seragam di semua halaman (ikut tema terang/gelap). */
 export const ui = {
-    input: 'w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50',
-    label: 'mb-1 block text-sm font-medium',
-    error: 'mt-1 text-xs text-red-600 dark:text-red-400',
-    panel: 'rounded-xl border border-sidebar-border/70 bg-card dark:border-sidebar-border',
-    th: 'px-4 py-2.5 text-left text-xs font-medium text-muted-foreground',
+    input: 'w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-xs outline-none transition placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50',
+    label: 'mb-1 block text-sm font-medium text-foreground',
+    error: 'mt-1 text-xs text-destructive',
+    invalid: 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/25',
+    panel: 'rounded-2xl border border-border bg-card text-card-foreground shadow-sm',
+    th: 'px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground',
     td: 'px-4 py-3 align-middle',
 };
+
+/** Gulirkan & fokuskan kolom pertama yang bermasalah (kolom diberi aria-invalid="true"). */
+export function focusFirstInvalid(): void {
+    nextTick(() => {
+        const el = document.querySelector<HTMLElement>('[aria-invalid="true"]');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el?.focus({ preventScroll: true });
+    });
+}

@@ -45,6 +45,9 @@ export const defaultTexts: Record<Lang, Record<string, string>> = {
         process_label: 'OPERATIONAL TIMELINE',
         process_title: 'Our Supply Chain Process',
         process_subtitle: 'Strict quality checkpoints ensuring flawless delivery from plantation to destination.',
+        about_logo_label: 'ABOUT OUR LOGO',
+        about_logo_title: '', // kosong = bagian "Tentang Logo" tidak tampil
+        about_logo_text: '',
     },
     id: {
         brand_subtitle: 'DISTRIBUTOR & EKSPORTIR',
@@ -76,6 +79,9 @@ export const defaultTexts: Record<Lang, Record<string, string>> = {
         process_label: 'LINI WAKTU OPERASIONAL',
         process_title: 'Proses Rantai Pasok Kami',
         process_subtitle: 'Titik kontrol mutu yang ketat untuk memastikan pengiriman sempurna dari perkebunan hingga tujuan.',
+        about_logo_label: 'TENTANG LOGO KAMI',
+        about_logo_title: '',
+        about_logo_text: '',
     },
 };
 
@@ -84,7 +90,9 @@ export const TRANSLATABLE_KEYS = Object.keys(defaultTexts.en);
 /** Pengaturan yang sama untuk semua bahasa (angka, link, dll). */
 export const defaultPlain: Record<string, string> = {
     logo_text: 'N',
-    hero_media_url: '', // kosong = media bawaan
+    hero_media_type: '', // jenis yang TAMPIL: 'video' atau 'image'
+    hero_video_url: '', // link video (disimpan terpisah dari foto)
+    hero_image_url: '', // link foto (disimpan terpisah dari video)
     stat_buyers: '100',
     stat_distributors: '100',
     stat_commodities: '', // kosong = otomatis dihitung dari jumlah produk terbit
@@ -93,7 +101,8 @@ export const defaultPlain: Record<string, string> = {
 
 export const PLAIN_KEYS = Object.keys(defaultPlain);
 
-export const defaultHeroMedia = 'https://assets.mixkit.co/videos/preview/mixkit-top-aerial-view-of-a-tea-plantation-41551-large.mp4';
+// Bawaan berupa foto (tautan video pihak ketiga sering gagal diputar)
+export const defaultHeroMedia = 'https://images.unsplash.com/photo-1500937386664-56d1dfef3854?auto=format&fit=crop&w=1920&q=80';
 export const defaultIntroImage = 'https://images.unsplash.com/photo-1592417817098-8f3d6ef23a81?auto=format&fit=crop&w=1000&q=80';
 export const defaultHistoryImage = 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=800&q=80';
 

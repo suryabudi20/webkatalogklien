@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import { i18n, setLocale, type Lang } from '@/i18n';
+import { forceLight } from '@/lib/theme';
 import {
   defaultHeroMedia, defaultHistoryImage, defaultIntroImage, defaultPlain, defaultProcessSteps,
   defaultTexts, defaultWhyChooseUs, pick, TRANSLATABLE_KEYS, type BilingualItem
@@ -98,13 +99,18 @@ const tr = (key: string, params?: Record<string, unknown>): string => {
   void locale.value; // supaya tampilan ikut berubah saat bahasa diganti
   return i18n.global.t(key, params ?? {}) as string;
 };
-const switchLang = (l: Lang): void => setLocale(l);
 
 // Teks yang bisa diubah admin: <kunci>_<bahasa> -> <kunci> (format lama) -> teks bawaan
 const t = computed<Record<string, string>>(() => {
   const out: Record<string, string> = { ...defaultPlain, ...rawSettings.value };
   for (const key of TRANSLATABLE_KEYS) {
-    out[key] = rawSettings.value[`${key}_${lang.value}`] || rawSettings.value[key] || defaultTexts[lang.value][key] || defaultTexts.en[key];
+    const other: Lang = lang.value === 'en' ? 'id' : 'en';
+    out[key] =
+      rawSettings.value[`${key}_${lang.value}`] ||
+      rawSettings.value[key] ||
+      defaultTexts[lang.value][key] ||
+      rawSettings.value[`${key}_${other}`] ||
+      defaultTexts.en[key];
   }
   return out;
 });
@@ -192,17 +198,58 @@ const currentView = ref<View>('home');
 const isScrolled = ref(false);
 const mobileMenuOpen = ref(false);
 
-// Latar hero: file unggahan > link > media bawaan. Video atau gambar dikenali dari ekstensi.
+// Latar hero: video dan foto disimpan terpisah; hanya jenis yang dipilih admin yang tampil.
+// Sebelum data selesai dimuat tidak ada media yang ditampilkan (tidak ada kedip foto bawaan).
+const isVideoPath = (v?: string | null): boolean => !!v && /\.(mp4|webm|ogg)(\?.*)?$/i.test(v);
+
 const heroMedia = computed<{ src: string; isVideo: boolean; type: string }>(() => {
-  const src =
-    toImageUrl(rawSettings.value.hero_media_file) ||
-    rawSettings.value.hero_media_url ||
-    rawSettings.value.hero_video_url || // pengaturan versi lama
-    defaultHeroMedia;
-  const isVideo = /\.(mp4|webm|ogg)(\?.*)?$/i.test(src);
-  return { src, isVideo, type: /\.webm(\?.*)?$/i.test(src) ? 'video/webm' : 'video/mp4' };
+  const r = rawSettings.value;
+  // r.hero_media_file / r.hero_media_url = format lama (satu slot), tetap dibaca
+  const videoSrc =
+    toImageUrl(r.hero_video_file || (isVideoPath(r.hero_media_file) ? r.hero_media_file : '')) ||
+    r.hero_video_url ||
+    (isVideoPath(r.hero_media_url) ? r.hero_media_url : '');
+  const imageSrc =
+    toImageUrl(r.hero_image_file || (r.hero_media_file && !isVideoPath(r.hero_media_file) ? r.hero_media_file : '')) ||
+    r.hero_image_url ||
+    (r.hero_media_url && !isVideoPath(r.hero_media_url) ? r.hero_media_url : '');
+
+  const chosen = r.hero_media_type === 'video' || r.hero_media_type === 'image' ? r.hero_media_type : videoSrc && !imageSrc ? 'video' : 'image';
+
+  if (chosen === 'video' && videoSrc) {
+    const mime = /\.webm(\?.*)?$/i.test(videoSrc) ? 'video/webm' : /\.ogg(\?.*)?$/i.test(videoSrc) ? 'video/ogg' : 'video/mp4';
+    return { src: videoSrc, isVideo: true, type: mime };
+  }
+  return { src: imageSrc || defaultHeroMedia, isVideo: false, type: '' };
 });
-const heroPoster = ref('https://images.unsplash.com/photo-1500937386664-56d1dfef3854?auto=format&fit=crop&w=1920&q=80');
+
+const heroVideoEl = ref<HTMLVideoElement | null>(null);
+const heroReady = ref(false); // media sudah siap -> fade-in
+const heroFailed = ref(false); // media gagal dimuat -> tetap tampil latar hijau
+
+const playHeroVideo = (): void => {
+  const el = heroVideoEl.value;
+  if (!el) return;
+  el.muted = true; // autoplay hanya diizinkan browser bila video bisu
+  el.defaultMuted = true;
+  el.play().catch(() => (heroFailed.value = true));
+};
+const onHeroReady = (): void => {
+  heroReady.value = true;
+  heroFailed.value = false;
+};
+const onHeroError = (): void => {
+  heroFailed.value = true;
+};
+watch(
+  () => heroMedia.value.src,
+  async () => {
+    heroReady.value = false;
+    heroFailed.value = false;
+    await nextTick();
+    if (heroMedia.value.isVideo) playHeroVideo();
+  }
+);
 
 // Catalog Filter States
 const filterSearch = ref('');
@@ -252,6 +299,13 @@ const whyChooseUsList = computed(() => {
     .filter((i) => ![false, 0, '0'].includes(i.is_active as any))
     .map((i, idx) => ({ id: idx, title: pick(i, 'title', lang.value), description: pick(i, 'description', lang.value) }));
 });
+
+const logoMeanings = computed(() =>
+  (parseList(rawSettings.value.logo_meanings) ?? [])
+    .map((m) => ({ title: pick(m, 'title', lang.value), description: pick(m, 'description', lang.value) }))
+    .filter((m) => m.title)
+);
+const showAboutLogo = computed<boolean>(() => !!(t.value.about_logo_title || t.value.about_logo_text || logoMeanings.value.length));
 
 const companyImageUrl = computed<string>(() => toImageUrl(companyProfile.value?.image_path) || defaultHistoryImage);
 
@@ -368,9 +422,32 @@ const submitContact = async (): Promise<void> => {
   }
 };
 
+// Loading singkat setiap pindah halaman (mis. Beranda -> Produk)
+const isNavigating = ref(false);
 const navigateTo = (view: View): void => {
-  currentView.value = view;
   mobileMenuOpen.value = false;
+  if (view === currentView.value) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  if (isNavigating.value) return;
+  isNavigating.value = true;
+  setTimeout(() => {
+    currentView.value = view;
+    window.scrollTo({ top: 0 });
+    setTimeout(() => (isNavigating.value = false), 250);
+  }, 450);
+};
+
+// Ganti bahasa: loading singkat yang sama seperti pindah halaman
+const switchLang = (l: Lang): void => {
+  mobileMenuOpen.value = false;
+  if (l === lang.value || isNavigating.value) return;
+  isNavigating.value = true;
+  setTimeout(() => {
+    setLocale(l);
+    setTimeout(() => (isNavigating.value = false), 250);
+  }, 450);
 };
 
 // Dipakai di template sebagai pengganti `window.scrollTo(...)`
@@ -447,7 +524,10 @@ const setupObserver = (): void => {
   observer.observe(statsRef.value);
 };
 
+let restoreTheme: (() => void) | null = null;
+
 onMounted(async () => {
+  restoreTheme = forceLight();
   document.documentElement.lang = lang.value;
   window.addEventListener('scroll', handleScroll);
   await loadData();
@@ -456,23 +536,36 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  restoreTheme?.();
   window.removeEventListener('scroll', handleScroll);
   observer?.disconnect();
 });
 
-watch(currentView, () => {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-});
 </script>
 
 <template>
   <Head :title="companyProfile?.company_name || 'Distributor Komoditas Utama'" />
 
-  <div class="min-h-screen flex flex-col font-sans bg-[#FFFFFF] text-[#202923] selection:bg-[#286B45] selection:text-white">
+  <div class="min-h-screen flex flex-col overflow-x-clip font-sans bg-[#FFFFFF] text-[#202923] selection:bg-[#286B45] selection:text-white">
 
     <!-- ========================================== -->
     <!-- NAVIGATION BAR                             -->
     <!-- ========================================== -->
+    <!-- Loading: saat data pertama dimuat dan setiap pindah halaman -->
+    <transition name="fade">
+      <div
+        v-if="loading || isNavigating"
+        class="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3"
+        :class="loading ? 'bg-white' : 'bg-white/85 backdrop-blur-sm'"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="nav-progress fixed left-0 top-0 h-1 bg-[#79A987]" aria-hidden="true"></div>
+        <div class="h-10 w-10 animate-spin rounded-full border-4 border-[#EAF2E9] border-t-[#286B45]" aria-hidden="true"></div>
+        <span class="text-xs font-semibold uppercase tracking-widest text-[#286B45]">{{ tr('common.loading') }}</span>
+      </div>
+    </transition>
+
     <header
       :class="[
         'fixed top-0 left-0 right-0 z-50 transition-all duration-300',
@@ -485,8 +578,9 @@ watch(currentView, () => {
 
         <!-- Logo -->
         <div @click="navigateTo('home')" class="cursor-pointer flex items-center gap-3 group">
+          <div v-if="loading" class="h-10 w-10" aria-hidden="true"></div>
           <img
-            v-if="logoUrl"
+            v-else-if="logoUrl"
             :src="logoUrl"
             :alt="companyProfile?.company_name || 'Logo'"
             class="h-10 w-auto max-w-[180px] object-contain"
@@ -633,7 +727,7 @@ watch(currentView, () => {
     </header>
 
     <!-- MAIN CONTENT AREA -->
-    <main class="flex-grow">
+    <main class="flex-grow" :class="loading ? 'opacity-0' : 'opacity-100 transition-opacity duration-500'">
 
       <div v-if="loadError" class="relative z-40 mx-auto mt-28 max-w-3xl rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
         {{ tr('common.loadError') }}
@@ -648,20 +742,39 @@ watch(currentView, () => {
         <!-- HERO SECTION — FULLSCREEN VIDEO BACKGROUND -->
         <section class="relative min-h-screen flex items-center justify-center overflow-hidden pt-20">
 
-          <!-- Background (video atau gambar) -->
-          <video
-            v-if="heroMedia.isVideo"
-            :key="heroMedia.src"
-            autoplay
-            muted
-            loop
-            playsinline
-            :poster="heroPoster"
-            class="absolute inset-0 w-full h-full object-cover z-0"
-          >
-            <source :src="heroMedia.src" :type="heroMedia.type" />
-          </video>
-          <img v-else :src="heroMedia.src" alt="" class="absolute inset-0 w-full h-full object-cover z-0" />
+          <!-- Latar dasar hijau (tampil selama media dimuat / bila media gagal) -->
+          <div class="absolute inset-0 z-0 bg-gradient-to-br from-[#153D2B] via-[#1c4d37] to-[#286B45]"></div>
+
+          <!-- Media hero: SATU jenis, video atau foto -->
+          <template v-if="!loading">
+            <video
+              v-if="heroMedia.isVideo && !heroFailed"
+              ref="heroVideoEl"
+              :key="`video-${heroMedia.src}`"
+              autoplay
+              muted
+              loop
+              playsinline
+              preload="auto"
+              class="absolute inset-0 z-0 h-full w-full object-cover transition-opacity duration-700"
+              :class="heroReady ? 'opacity-100' : 'opacity-0'"
+              @loadeddata="playHeroVideo"
+              @canplay="onHeroReady"
+              @error="onHeroError"
+            >
+              <source :src="heroMedia.src" :type="heroMedia.type" @error="onHeroError" />
+            </video>
+            <img
+              v-else-if="!heroMedia.isVideo"
+              :key="`image-${heroMedia.src}`"
+              :src="heroMedia.src"
+              alt=""
+              class="absolute inset-0 z-0 h-full w-full object-cover transition-opacity duration-700"
+              :class="heroReady ? 'opacity-100' : 'opacity-0'"
+              @load="onHeroReady"
+              @error="onHeroError"
+            />
+          </template>
 
           <!-- Dark Forest Green Gradient Overlay -->
           <div class="absolute inset-0 bg-gradient-to-r from-[#153D2B]/90 via-[#153D2B]/75 to-[#153D2B]/40 z-10"></div>
@@ -775,7 +888,7 @@ watch(currentView, () => {
               </div>
 
               <!-- Floating Editorial Card -->
-              <div class="absolute -bottom-6 -right-6 bg-[#153D2B] text-white p-6 rounded-2xl hidden sm:block max-w-xs shadow-xl border border-[#79A987]/30">
+              <div class="absolute -bottom-6 right-0 lg:-right-6 bg-[#153D2B] text-white p-6 rounded-2xl hidden sm:block max-w-xs shadow-xl border border-[#79A987]/30">
                 <div class="text-xs font-semibold text-[#79A987] uppercase tracking-wider mb-1">{{ t.intro_card_title }}</div>
                 <p class="text-xs text-[#EAF2E9]/90 leading-relaxed">{{ t.intro_card_text }}</p>
               </div>
@@ -980,6 +1093,31 @@ watch(currentView, () => {
               <div class="text-xs font-bold uppercase tracking-widest text-[#286B45]">{{ tr('about.mission') }}</div>
               <h3 class="text-xl font-bold text-[#153D2B]">{{ tr('about.missionTitle') }}</h3>
               <p class="text-[#737D75] text-sm leading-relaxed whitespace-pre-line">{{ cp('mission') }}</p>
+            </div>
+          </div>
+
+          <!-- About Logo -->
+          <div v-if="showAboutLogo" class="rounded-3xl border border-[#EAF2E9] bg-[#F5F5EF] p-8 sm:p-12">
+            <div class="grid items-center gap-10 lg:grid-cols-12">
+              <div class="flex justify-center lg:col-span-4">
+                <div class="flex h-48 w-48 items-center justify-center rounded-3xl border border-[#EAF2E9] bg-white p-6 shadow-sm">
+                  <img v-if="logoUrl" :src="logoUrl" :alt="companyProfile?.company_name || 'Logo'" class="max-h-full max-w-full object-contain" />
+                  <span v-else class="flex h-24 w-24 items-center justify-center rounded-2xl bg-[#153D2B] text-5xl font-bold text-white">{{ t.logo_text }}</span>
+                </div>
+              </div>
+              <div class="space-y-4 lg:col-span-8">
+                <span class="text-xs font-bold uppercase tracking-widest text-[#286B45]">{{ t.about_logo_label }}</span>
+                <h2 v-if="t.about_logo_title" class="text-2xl font-bold text-[#153D2B] sm:text-3xl">{{ t.about_logo_title }}</h2>
+                <p v-if="t.about_logo_text" class="whitespace-pre-line text-sm leading-relaxed text-[#737D75]">{{ t.about_logo_text }}</p>
+              </div>
+            </div>
+
+            <div v-if="logoMeanings.length" class="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <div v-for="(m, i) in logoMeanings" :key="i" class="space-y-2 rounded-2xl border border-[#EAF2E9] bg-white p-6">
+                <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF2E9] text-xs font-bold text-[#153D2B]">{{ i + 1 }}</span>
+                <h3 class="font-bold text-[#153D2B]">{{ m.title }}</h3>
+                <p v-if="m.description" class="text-xs leading-relaxed text-[#737D75]">{{ m.description }}</p>
+              </div>
             </div>
           </div>
 
@@ -1281,8 +1419,15 @@ watch(currentView, () => {
 
         <div class="md:col-span-5 space-y-4">
           <div class="flex items-center gap-3">
-            <div class="w-8 h-8 rounded-lg bg-[#79A987] text-[#153D2B] font-bold flex items-center justify-center text-lg">
-              N
+            <div v-if="loading" class="h-9 w-9" aria-hidden="true"></div>
+            <img
+              v-else-if="logoUrl"
+              :src="logoUrl"
+              :alt="companyProfile?.company_name || 'Logo'"
+              class="h-10 w-auto max-w-[180px] object-contain"
+            />
+            <div v-else class="w-9 h-9 rounded-lg bg-[#79A987] text-[#153D2B] font-bold flex items-center justify-center text-lg">
+              {{ t.logo_text }}
             </div>
             <span class="font-bold text-base text-white tracking-tight">{{ companyProfile?.company_name }}</span>
           </div>
@@ -1306,6 +1451,18 @@ watch(currentView, () => {
           <p class="text-[#EAF2E9]/80 leading-relaxed">{{ contactInfo?.office_address }}</p>
           <p class="text-[#EAF2E9]/80">{{ tr('footer.phone') }}: {{ contactInfo?.phone_number }}</p>
           <p class="text-[#EAF2E9]/80">{{ tr('footer.whatsapp') }}: +{{ contactInfo?.whatsapp_number }}</p>
+        </div>
+
+        <div v-if="mapsEmbedSrc" class="md:col-span-12 space-y-3">
+          <h4 class="font-bold text-xs uppercase tracking-widest text-[#79A987]">{{ tr('footer.location') }}</h4>
+          <iframe
+            :src="mapsEmbedSrc"
+            :title="tr('contact.mapTitle')"
+            class="h-64 w-full rounded-2xl border border-white/10 sm:h-72"
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            allowfullscreen
+          ></iframe>
         </div>
 
       </div>
@@ -1332,6 +1489,29 @@ watch(currentView, () => {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+.nav-progress {
+  animation: navProgress 0.7s ease-out forwards;
+}
+
+@keyframes navProgress {
+  from {
+    width: 0;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up,
+  .nav-progress {
+    animation: none;
+  }
+  .nav-progress {
+    width: 100%;
   }
 }
 

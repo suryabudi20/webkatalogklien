@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Teks & gambar halaman depan. Semuanya disimpan di tabel yang sudah ada
@@ -30,16 +31,17 @@ class WebsiteSettingController extends Controller
         'featured_label', 'featured_title', 'footer_tagline',
         'why_label', 'why_title', 'why_subtitle',
         'process_label', 'process_title', 'process_subtitle',
+        'about_logo_label', 'about_logo_title', 'about_logo_text',
     ];
 
     /** Pengaturan yang sama untuk semua bahasa. */
     private const PLAIN_KEYS = [
-        'logo_text', 'hero_media_url',
+        'logo_text', 'hero_media_type', 'hero_video_url', 'hero_image_url',
         'stat_buyers', 'stat_distributors', 'stat_commodities', 'stat_years',
     ];
 
-    /** Gambar/video yang bisa diunggah. */
-    private const FILE_KEYS = ['logo_image', 'intro_image', 'hero_media_file'];
+    /** Gambar/video yang bisa diunggah. Video dan foto hero punya tempat sendiri-sendiri. */
+    private const FILE_KEYS = ['logo_image', 'intro_image', 'hero_video_file', 'hero_image_file'];
 
     public function show(): JsonResponse
     {
@@ -51,12 +53,15 @@ class WebsiteSettingController extends Controller
         $request->validate([
             'settings' => 'sometimes|array',
             'settings.*' => 'nullable|string|max:3000',
-            'settings.hero_media_url' => 'nullable|url|max:2000',
+            'settings.hero_video_url' => 'nullable|url|max:2000',
+            'settings.hero_image_url' => 'nullable|url|max:2000',
+            'settings.hero_media_type' => 'nullable|in:video,image',
 
             'logo_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'intro_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             // video maks. 50 MB (batas PHP upload_max_filesize & post_max_size juga berlaku)
-            'hero_media_file' => 'nullable|file|mimetypes:video/mp4,video/webm,image/jpeg,image/png,image/webp|max:51200',
+            'hero_video_file' => 'nullable|file|mimetypes:video/mp4,video/webm|max:51200',
+            'hero_image_file' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:10240',
             'remove_files' => 'sometimes|array',
             'remove_files.*' => [Rule::in(self::FILE_KEYS)],
 
@@ -66,6 +71,12 @@ class WebsiteSettingController extends Controller
             'process_steps.*.description_en' => 'nullable|string|max:1000',
             'process_steps.*.description_id' => 'nullable|string|max:1000',
 
+            'logo_meanings' => 'sometimes|array|max:6',
+            'logo_meanings.*.title_en' => 'nullable|string|max:255|required_without:logo_meanings.*.title_id',
+            'logo_meanings.*.title_id' => 'nullable|string|max:255|required_without:logo_meanings.*.title_en',
+            'logo_meanings.*.description_en' => 'nullable|string|max:1000',
+            'logo_meanings.*.description_id' => 'nullable|string|max:1000',
+
             'why_choose_us' => 'sometimes|array|max:12',
             'why_choose_us.*.title_en' => 'nullable|string|max:255|required_without:why_choose_us.*.title_id',
             'why_choose_us.*.title_id' => 'nullable|string|max:255|required_without:why_choose_us.*.title_en',
@@ -73,13 +84,19 @@ class WebsiteSettingController extends Controller
             'why_choose_us.*.description_id' => 'nullable|string|max:1000',
             'why_choose_us.*.is_active' => 'nullable|boolean',
         ], [
-            'hero_media_file.uploaded' => 'File hero gagal diunggah. Ukuran kemungkinan melebihi batas server (upload_max_filesize / post_max_size di php.ini).',
-            'hero_media_file.max' => 'File hero maksimal 50 MB.',
-            'hero_media_file.mimetypes' => 'File hero harus berformat MP4, WebM, JPG, PNG, atau WebP.',
-            'settings.hero_media_url.url' => 'Link media hero harus berupa URL lengkap (diawali https://).',
+            'hero_video_file.uploaded' => 'Video gagal diunggah. Ukurannya kemungkinan melebihi batas server (upload_max_filesize / post_max_size di php.ini).',
+            'hero_video_file.max' => 'Video hero maksimal 50 MB.',
+            'hero_video_file.mimetypes' => 'Video harus berformat MP4 atau WebM.',
+            'hero_image_file.max' => 'Foto hero maksimal 10 MB.',
+            'settings.hero_video_url.url' => 'Link video harus berupa URL lengkap (diawali https://).',
+            'settings.hero_image_url.url' => 'Link foto harus berupa URL lengkap (diawali https://).',
         ]);
 
+        $this->validateHero($request);
+
         DB::transaction(function () use ($request) {
+            $this->migrateLegacyHero();
+
             // 1) Teks
             foreach ((array) $request->input('settings', []) as $key => $value) {
                 if ($this->isAllowedTextKey($key)) {
@@ -109,6 +126,21 @@ class WebsiteSettingController extends Controller
                     ->all();
 
                 $this->put('process_steps', json_encode($steps, JSON_UNESCAPED_UNICODE));
+            }
+
+            // 3b) Makna logo (JSON dua bahasa, halaman About)
+            if ($request->boolean('sync_logo_meanings')) {
+                $meanings = collect($request->input('logo_meanings', []))
+                    ->map(fn ($m) => [
+                        'title_en' => $m['title_en'] ?? '',
+                        'description_en' => $m['description_en'] ?? '',
+                        'title_id' => $m['title_id'] ?? '',
+                        'description_id' => $m['description_id'] ?? '',
+                    ])
+                    ->values()
+                    ->all();
+
+                $this->put('logo_meanings', json_encode($meanings, JSON_UNESCAPED_UNICODE));
             }
 
             // 4) Keunggulan: JSON dua bahasa (dipakai website) + tabel why_choose_us diisi versi pertama
@@ -147,6 +179,58 @@ class WebsiteSettingController extends Controller
             'message' => 'Tampilan website berhasil disimpan',
             'data' => $this->payload(),
         ]);
+    }
+
+    /** Link hero harus sesuai slotnya: slot video wajib link video, slot foto tidak boleh link video. */
+    private function validateHero(Request $request): void
+    {
+        $isVideoUrl = fn (string $u): bool => (bool) preg_match('/\.(mp4|webm|ogg)(\?.*)?$/i', $u);
+        $video = (string) $request->input('settings.hero_video_url', '');
+        $image = (string) $request->input('settings.hero_image_url', '');
+        $errors = [];
+
+        if ($video !== '' && ! $isVideoUrl($video)) {
+            $errors['settings.hero_video_url'] = 'Link video harus berakhiran .mp4, .webm, atau .ogg.';
+        }
+        if ($image !== '' && $isVideoUrl($image)) {
+            $errors['settings.hero_image_url'] = 'Ini link video. Tempel link video di kolom Video, bukan di kolom Foto.';
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * Versi lama hanya punya satu slot (hero_media_file / hero_media_url).
+     * Pindahkan ke slot yang sesuai (video / foto) tanpa menghapus apa pun.
+     */
+    private function migrateLegacyHero(): void
+    {
+        $isVideo = fn (string $v): bool => (bool) preg_match('/\.(mp4|webm|ogg)(\?.*)?$/i', $v);
+
+        $file = $this->get('hero_media_file');
+        if ($file) {
+            $slot = $isVideo($file) ? 'hero_video_file' : 'hero_image_file';
+            if (! $this->get($slot)) {
+                $this->put($slot, $file);
+            }
+            $this->put('hero_media_file', null);
+        }
+
+        $url = $this->get('hero_media_url');
+        if ($url) {
+            $slot = $isVideo($url) ? 'hero_video_url' : 'hero_image_url';
+            if (! $this->get($slot)) {
+                $this->put($slot, $url);
+            }
+            $this->put('hero_media_url', null);
+        }
+    }
+
+    private function get(string $key): ?string
+    {
+        return DB::table('website_settings')->where('key', $key)->value('value');
     }
 
     private function isAllowedTextKey(string $key): bool

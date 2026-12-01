@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckCircle2, AlertCircle, X } from 'lucide-vue-next';
+import { AlertCircle, CheckCircle2, X } from 'lucide-vue-next';
 
 export interface NoticeData {
     type: 'success' | 'error';
@@ -13,18 +13,18 @@ const emit = defineEmits<{ (e: 'dismiss'): void }>();
 <template>
     <div
         v-if="notice"
-        role="status"
-        class="flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm"
+        :role="notice.type === 'error' ? 'alert' : 'status'"
+        class="flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm"
         :class="
             notice.type === 'success'
-                ? 'border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300'
-                : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300'
+                ? 'border-primary/30 bg-primary/10 text-foreground'
+                : 'border-destructive/30 bg-destructive/10 text-foreground'
         "
     >
-        <CheckCircle2 v-if="notice.type === 'success'" class="mt-0.5 size-4 shrink-0" />
-        <AlertCircle v-else class="mt-0.5 size-4 shrink-0" />
+        <CheckCircle2 v-if="notice.type === 'success'" class="mt-0.5 size-4 shrink-0 text-primary" />
+        <AlertCircle v-else class="mt-0.5 size-4 shrink-0 text-destructive" />
         <span class="flex-1">{{ notice.text }}</span>
-        <button type="button" class="opacity-60 hover:opacity-100" aria-label="Tutup" @click="emit('dismiss')">
+        <button type="button" class="rounded p-0.5 opacity-60 transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Tutup" @click="emit('dismiss')">
             <X class="size-4" />
         </button>
     </div>

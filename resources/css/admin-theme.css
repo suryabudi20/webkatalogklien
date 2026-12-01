@@ -1,0 +1,125 @@
+/*
+ * Tema admin: hijau hutan (selaras dengan website), mode terang & gelap.
+ * Menimpa token warna bawaan Laravel starter kit, jadi semua komponen
+ * (tombol, sidebar, form, login, pengaturan) otomatis ikut berubah.
+ *
+ * Pasang: tambahkan baris ini di resources/css/app.css, tepat di bawah
+ * baris `@import 'tailwindcss';`
+ *     @import './admin-theme.css';
+ *
+ * "html:root" dan "html.dark" sengaja dipakai agar menang atas token bawaan
+ * di mana pun urutan penulisannya.
+ */
+
+html:root {
+    --radius: 0.75rem;
+
+    /* Permukaan */
+    --background: #f4f7f3;
+    --foreground: #16251c;
+    --card: #ffffff;
+    --card-foreground: #16251c;
+    --popover: #ffffff;
+    --popover-foreground: #16251c;
+
+    /* Aksi utama: hijau */
+    --primary: #286b45;
+    --primary-foreground: #ffffff;
+    --secondary: #e6f0e5;
+    --secondary-foreground: #153d2b;
+    --accent: #dcebdc;
+    --accent-foreground: #153d2b;
+
+    /* Netral */
+    --muted: #edf3ec;
+    --muted-foreground: #566a5d;
+    --border: #d9e4d9;
+    --input: #c9d8cb;
+    --ring: #286b45;
+
+    --destructive: #c62828;
+    --destructive-foreground: #ffffff;
+
+    /* Sidebar: hijau tua */
+    --sidebar: #153d2b;
+    --sidebar-foreground: #e3efe5;
+    --sidebar-primary: #79a987;
+    --sidebar-primary-foreground: #0f2a1d;
+    --sidebar-accent: #1f5039;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: #285a43;
+    --sidebar-ring: #79a987;
+
+    --chart-1: #286b45;
+    --chart-2: #79a987;
+    --chart-3: #c9a227;
+    --chart-4: #3b8f68;
+    --chart-5: #8a6d3b;
+
+    color-scheme: light;
+}
+
+html.dark {
+    --background: #0d1510;
+    --foreground: #e4eee7;
+    --card: #131e17;
+    --card-foreground: #e4eee7;
+    --popover: #131e17;
+    --popover-foreground: #e4eee7;
+
+    --primary: #79a987;
+    --primary-foreground: #0d1b13;
+    --secondary: #1d2d23;
+    --secondary-foreground: #e4eee7;
+    --accent: #223629;
+    --accent-foreground: #e4eee7;
+
+    --muted: #1a281f;
+    --muted-foreground: #9db3a3;
+    --border: #25382c;
+    --input: #2e4435;
+    --ring: #79a987;
+
+    --destructive: #ef5350;
+    --destructive-foreground: #1b0a0a;
+
+    --sidebar: #0a110d;
+    --sidebar-foreground: #d3e2d8;
+    --sidebar-primary: #79a987;
+    --sidebar-primary-foreground: #0d1b13;
+    --sidebar-accent: #172a1f;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: #1c2d23;
+    --sidebar-ring: #79a987;
+
+    --chart-1: #79a987;
+    --chart-2: #3b8f68;
+    --chart-3: #d9b94a;
+    --chart-4: #5fbf94;
+    --chart-5: #b58d52;
+
+    color-scheme: dark;
+}
+
+/* Teks yang dipilih */
+html:root ::selection {
+    background: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+/* Scrollbar halus, ikut tema */
+html:root {
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 45%, transparent) transparent;
+    scrollbar-width: thin;
+}
+
+/* Aksesibilitas: hormati pengguna yang mematikan animasi */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

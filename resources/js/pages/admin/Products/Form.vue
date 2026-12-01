@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { ApiError, api } from '@/lib/api';
-import { errorMessage, flash, imageUrl, ui, type Category, type Product, type Specification } from '@/lib/admin';
+import { errorMessage, flash, focusFirstInvalid, imageUrl, ui, type Category, type Product, type Specification } from '@/lib/admin';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ImagePlus, Plus, Trash2 } from 'lucide-vue-next';
@@ -21,7 +21,7 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => [
 const categories = ref<Category[]>([]);
 const loading = ref(true);
 const saving = ref(false);
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 const errors = ref<Record<string, string[]>>({});
 
 const form = reactive({
@@ -108,16 +108,26 @@ onBeforeUnmount(() => {
 });
 
 async function submit() {
-    saving.value = true;
     errors.value = {};
-    notice.value = null;
 
-    if (!isEdit.value && !imageFile.value) {
-        errors.value = { primary_image: ['Foto produk wajib diunggah.'] };
-        saving.value = false;
+    // Validasi sisi klien: tampil langsung di bawah kolom, tanpa menunggu server
+    const problems: Record<string, string[]> = {};
+    if (!form.name.trim()) problems.name = ['Nama produk wajib diisi.'];
+    if (!form.category_id) problems.category_id = ['Pilih kategori produk.'];
+    if (!isEdit.value && !imageFile.value) problems.primary_image = ['Foto produk wajib diunggah.'];
+    form.specifications.forEach((spec, i) => {
+        const hasName = !!spec.attribute_name.trim();
+        const hasValue = !!spec.attribute_value.trim();
+        if (hasName !== hasValue) problems[`specifications.${i}`] = [`Spesifikasi baris ${i + 1}: isi nama dan nilainya, atau hapus barisnya.`];
+    });
+    if (Object.keys(problems).length) {
+        errors.value = problems;
+        notice.value = { type: 'error', text: 'Ada isian yang belum benar. Periksa kolom yang ditandai merah.' };
+        focusFirstInvalid();
         return;
     }
 
+    saving.value = true;
     const fd = new FormData();
     fd.append('category_id', String(form.category_id));
     fd.append('name', form.name);
@@ -155,11 +165,11 @@ async function submit() {
     } catch (e) {
         if (e instanceof ApiError && e.status === 422) {
             errors.value = e.errors;
-            notice.value = { type: 'error', text: 'Data belum lengkap. Periksa kolom yang ditandai.' };
+            notice.value = { type: 'error', text: 'Data belum lengkap. Periksa kolom yang ditandai merah.' };
+            focusFirstInvalid();
         } else {
             notice.value = { type: 'error', text: errorMessage(e) };
         }
-        window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
         saving.value = false;
     }
@@ -175,7 +185,6 @@ async function submit() {
                 :title="isEdit ? 'Edit produk' : 'Tambah produk'"
                 :description="isEdit ? 'Ubah data produk, lalu simpan.' : 'Isi data produk yang akan tampil di katalog.'"
             />
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <p v-if="loading" class="py-10 text-center text-muted-foreground">Memuat data...</p>
 
@@ -184,13 +193,13 @@ async function submit() {
                 <section :class="[ui.panel, 'grid gap-4 p-4 sm:grid-cols-2']">
                     <div class="sm:col-span-2">
                         <label for="name" :class="ui.label">Nama produk</label>
-                        <input id="name" v-model="form.name" type="text" :class="ui.input" placeholder="Contoh: Cengkeh Kering Grade AB6" />
+                        <input id="name" v-model="form.name" type="text" :class="[ui.input, firstError('name') ? ui.invalid : '']" :aria-invalid="!!firstError('name')" placeholder="Contoh: Cengkeh Kering Grade AB6" />
                         <p v-if="firstError('name')" :class="ui.error">{{ firstError('name') }}</p>
                     </div>
 
                     <div>
                         <label for="category" :class="ui.label">Kategori</label>
-                        <select id="category" v-model="form.category_id" :class="ui.input">
+                        <select id="category" v-model="form.category_id" :class="[ui.input, firstError('category_id') ? ui.invalid : '']" :aria-invalid="!!firstError('category_id')">
                             <option value="" disabled>Pilih kategori</option>
                             <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
                         </select>
@@ -211,19 +220,23 @@ async function submit() {
 
                     <div>
                         <label for="origin" :class="ui.label">Asal</label>
-                        <input id="origin" v-model="form.origin" type="text" :class="ui.input" placeholder="Maluku, Indonesia" />
+                        <input id="origin" v-model="form.origin" type="text" :class="[ui.input, firstError('origin') ? ui.invalid : '']" :aria-invalid="!!firstError('origin')" placeholder="Maluku, Indonesia" />
+                        <p v-if="firstError('origin')" :class="ui.error" role="alert">{{ firstError('origin') }}</p>
                     </div>
                     <div>
                         <label for="grade" :class="ui.label">Grade</label>
-                        <input id="grade" v-model="form.grade" type="text" :class="ui.input" placeholder="Grade AB6 Premium" />
+                        <input id="grade" v-model="form.grade" type="text" :class="[ui.input, firstError('grade') ? ui.invalid : '']" :aria-invalid="!!firstError('grade')" placeholder="Grade AB6 Premium" />
+                        <p v-if="firstError('grade')" :class="ui.error" role="alert">{{ firstError('grade') }}</p>
                     </div>
                     <div>
                         <label for="packaging" :class="ui.label">Kemasan</label>
-                        <input id="packaging" v-model="form.packaging" type="text" :class="ui.input" placeholder="Sack 25 kg" />
+                        <input id="packaging" v-model="form.packaging" type="text" :class="[ui.input, firstError('packaging') ? ui.invalid : '']" :aria-invalid="!!firstError('packaging')" placeholder="Sack 25 kg" />
+                        <p v-if="firstError('packaging')" :class="ui.error" role="alert">{{ firstError('packaging') }}</p>
                     </div>
                     <div>
                         <label for="moq" :class="ui.label">Minimum order (MOQ)</label>
-                        <input id="moq" v-model="form.moq" type="text" :class="ui.input" placeholder="500 kg" />
+                        <input id="moq" v-model="form.moq" type="text" :class="[ui.input, firstError('moq') ? ui.invalid : '']" :aria-invalid="!!firstError('moq')" placeholder="500 kg" />
+                        <p v-if="firstError('moq')" :class="ui.error" role="alert">{{ firstError('moq') }}</p>
                     </div>
 
                     <label class="flex items-center gap-2 text-sm sm:col-span-2">
@@ -241,7 +254,7 @@ async function submit() {
                             <ImagePlus class="size-7" />
                         </div>
                         <div class="text-sm">
-                            <input id="primary_image" type="file" accept="image/jpeg,image/png,image/webp" class="text-sm" @change="onImageChange" />
+                            <input id="primary_image" type="file" accept="image/jpeg,image/png,image/webp" class="text-sm" :aria-invalid="!!firstError('primary_image')" @change="onImageChange" />
                             <p class="mt-1 text-xs text-muted-foreground">
                                 JPG, PNG, atau WebP, maksimal 2 MB.{{ isEdit ? ' Kosongkan jika tidak ingin mengganti foto.' : '' }}
                             </p>
@@ -254,11 +267,13 @@ async function submit() {
                 <section :class="[ui.panel, 'flex flex-col gap-4 p-4']">
                     <div>
                         <label for="short_description" :class="ui.label">Deskripsi singkat</label>
-                        <textarea id="short_description" v-model="form.short_description" rows="2" :class="ui.input" />
+                        <textarea id="short_description" v-model="form.short_description" rows="2" :class="[ui.input, firstError('short_description') ? ui.invalid : '']" :aria-invalid="!!firstError('short_description')" />
+                        <p v-if="firstError('short_description')" :class="ui.error" role="alert">{{ firstError('short_description') }}</p>
                     </div>
                     <div>
                         <label for="full_description" :class="ui.label">Deskripsi lengkap</label>
-                        <textarea id="full_description" v-model="form.full_description" rows="5" :class="ui.input" />
+                        <textarea id="full_description" v-model="form.full_description" rows="5" :class="[ui.input, firstError('full_description') ? ui.invalid : '']" :aria-invalid="!!firstError('full_description')" />
+                        <p v-if="firstError('full_description')" :class="ui.error" role="alert">{{ firstError('full_description') }}</p>
                     </div>
                 </section>
 
@@ -281,7 +296,7 @@ async function submit() {
                         <input v-model="spec.attribute_value" type="text" placeholder="Nilai" :class="[ui.input, 'col-span-7 sm:col-span-4']" :aria-label="`Nilai spesifikasi ${i + 1}`" />
                         <input v-model="spec.unit" type="text" placeholder="Satuan" :class="[ui.input, 'col-span-3 sm:col-span-2']" :aria-label="`Satuan spesifikasi ${i + 1}`" />
                         <Button type="button" variant="ghost" size="sm" class="col-span-2 sm:col-span-1" aria-label="Hapus baris" @click="removeSpec(i)">
-                            <Trash2 class="size-4 text-red-600" />
+                            <Trash2 class="size-4 text-destructive" />
                         </Button>
                     </div>
                     <p v-for="(msg, i) in specErrors" :key="i" :class="ui.error">{{ msg }}</p>
@@ -295,11 +310,13 @@ async function submit() {
                     </div>
                     <div>
                         <label for="seo_title" :class="ui.label">Judul SEO</label>
-                        <input id="seo_title" v-model="form.seo_title" type="text" :class="ui.input" />
+                        <input id="seo_title" v-model="form.seo_title" type="text" :class="[ui.input, firstError('seo_title') ? ui.invalid : '']" :aria-invalid="!!firstError('seo_title')" />
+                        <p v-if="firstError('seo_title')" :class="ui.error" role="alert">{{ firstError('seo_title') }}</p>
                     </div>
                     <div>
                         <label for="meta_description" :class="ui.label">Meta deskripsi</label>
-                        <textarea id="meta_description" v-model="form.meta_description" rows="2" :class="ui.input" />
+                        <textarea id="meta_description" v-model="form.meta_description" rows="2" :class="[ui.input, firstError('meta_description') ? ui.invalid : '']" :aria-invalid="!!firstError('meta_description')" />
+                        <p v-if="firstError('meta_description')" :class="ui.error" role="alert">{{ firstError('meta_description') }}</p>
                     </div>
                 </section>
 

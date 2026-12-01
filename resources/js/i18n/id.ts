@@ -1,6 +1,7 @@
 export default {
     nav: { home: 'Beranda', about: 'Tentang Kami', products: 'Produk', productsCatalog: 'Katalog Produk', contact: 'Kontak', language: 'Bahasa' },
     common: {
+        loading: 'Memuat...',
         retry: 'Coba lagi',
         scroll: 'Gulir',
         viewDetails: 'Lihat Detail',
@@ -69,6 +70,7 @@ export default {
         waMessage: 'Halo {company}, saya berminat untuk mengetahui informasi spesifikasi dan penawaran harga untuk produk: *{product}*. Mohon dihubungi kembali. Terima kasih.',
     },
     footer: {
+        location: 'LOKASI KAMI',
         quickNav: 'NAVIGASI CEPAT',
         contactUs: 'Hubungi Kami',
         headOffice: 'KANTOR PUSAT',

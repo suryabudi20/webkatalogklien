@@ -1,6 +1,7 @@
 export default {
     nav: { home: 'Home', about: 'About Us', products: 'Products', productsCatalog: 'Products Catalog', contact: 'Contact', language: 'Language' },
     common: {
+        loading: 'Loading...',
         retry: 'Try again',
         scroll: 'Scroll',
         viewDetails: 'View Details',
@@ -69,6 +70,7 @@ export default {
         waMessage: 'Hello {company}, I am interested in receiving specifications and a price quotation for: *{product}*. Please contact me back. Thank you.',
     },
     footer: {
+        location: 'OUR LOCATION',
         quickNav: 'QUICK NAVIGATION',
         contactUs: 'Contact Us',
         headOffice: 'HEAD OFFICE',

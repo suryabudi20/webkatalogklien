@@ -7,13 +7,23 @@ import { Link } from '@inertiajs/vue3';
 import { Building2, LayoutGrid, Mail, Package, Palette, Tags } from 'lucide-vue-next';
 import AppLogo from './AppLogo.vue';
 
-const mainNavItems: NavItem[] = [
-    { title: 'Dashboard', href: '/dashboard', icon: LayoutGrid },
-    { title: 'Produk', href: '/admin/products', icon: Package },
-    { title: 'Kategori', href: '/admin/categories', icon: Tags },
-    { title: 'Pesan Masuk', href: '/admin/messages', icon: Mail },
-    { title: 'Tampilan Website', href: '/admin/website', icon: Palette },
-    { title: 'Profil Perusahaan', href: '/admin/company', icon: Building2 },
+const groups: { label: string; items: NavItem[] }[] = [
+    { label: 'Ringkasan', items: [{ title: 'Dashboard', href: '/dashboard', icon: LayoutGrid }] },
+    {
+        label: 'Katalog',
+        items: [
+            { title: 'Produk', href: '/admin/products', icon: Package },
+            { title: 'Kategori', href: '/admin/categories', icon: Tags },
+        ],
+    },
+    { label: 'Komunikasi', items: [{ title: 'Pesan Masuk', href: '/admin/messages', icon: Mail }] },
+    {
+        label: 'Website',
+        items: [
+            { title: 'Tampilan Website', href: '/admin/website', icon: Palette },
+            { title: 'Profil Perusahaan', href: '/admin/company', icon: Building2 },
+        ],
+    },
 ];
 </script>
 
@@ -32,7 +42,7 @@ const mainNavItems: NavItem[] = [
         </SidebarHeader>
 
         <SidebarContent>
-            <NavMain :items="mainNavItems" />
+            <NavMain v-for="group in groups" :key="group.label" :label="group.label" :items="group.items" />
         </SidebarContent>
 
         <SidebarFooter>

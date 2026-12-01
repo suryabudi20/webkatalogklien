@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import ConfirmDelete from '@/components/admin/ConfirmDelete.vue';
 import Modal from '@/components/admin/Modal.vue';
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { confirmAction, useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { ApiError, api } from '@/lib/api';
-import { errorMessage, imageUrl, ui, type Category } from '@/lib/admin';
+import { errorMessage, focusFirstInvalid, imageUrl, ui, type Category } from '@/lib/admin';
 import { type BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/vue3';
 import { Pencil, Plus, Trash2 } from 'lucide-vue-next';
@@ -16,7 +15,7 @@ const breadcrumbs: BreadcrumbItem[] = [{ title: 'Kategori', href: '/admin/catego
 
 const items = ref<Category[]>([]);
 const loading = ref(true);
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 
 // Form (modal)
 const formOpen = ref(false);
@@ -56,8 +55,13 @@ function onImageChange(e: Event) {
 }
 
 async function save() {
-    saving.value = true;
     errors.value = {};
+    if (!form.name.trim()) {
+        errors.value = { name: ['Nama kategori wajib diisi.'] };
+        focusFirstInvalid();
+        return;
+    }
+    saving.value = true;
 
     const fd = new FormData();
     fd.append('name', form.name);
@@ -76,11 +80,25 @@ async function save() {
         formOpen.value = false;
         await load();
     } catch (e) {
-        if (e instanceof ApiError && e.status === 422) errors.value = e.errors;
-        else notice.value = { type: 'error', text: errorMessage(e) };
+        if (e instanceof ApiError && e.status === 422) {
+            errors.value = e.errors;
+            focusFirstInvalid();
+        } else notice.value = { type: 'error', text: errorMessage(e) };
     } finally {
         saving.value = false;
     }
+}
+
+async function askDelete(c: Category) {
+    const ok = await confirmAction({
+        title: 'Hapus kategori?',
+        text: `Kategori “${c.name}” akan dihapus. Kategori yang masih dipakai produk tidak bisa dihapus.`,
+        confirmText: 'Ya, hapus',
+        danger: true,
+    });
+    if (!ok) return;
+    toDelete.value = c;
+    await confirmDelete();
 }
 
 async function confirmDelete() {
@@ -110,7 +128,6 @@ onMounted(load);
                 <Button @click="openForm(null)"><Plus class="size-4" /> Tambah kategori</Button>
             </PageHeader>
 
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <div :class="ui.panel">
                 <div class="overflow-x-auto">
@@ -147,7 +164,7 @@ onMounted(load);
                                     <td :class="[ui.td, 'text-right']">
                                         <div class="flex justify-end gap-1">
                                             <Button variant="ghost" size="sm" aria-label="Edit" @click="openForm(c)"><Pencil class="size-4" /></Button>
-                                            <Button variant="ghost" size="sm" aria-label="Hapus" @click="toDelete = c"><Trash2 class="size-4 text-red-600" /></Button>
+                                            <Button variant="ghost" size="sm" aria-label="Hapus" @click="askDelete(c)"><Trash2 class="size-4 text-destructive" /></Button>
                                         </div>
                                     </td>
                                 </tr>
@@ -162,16 +179,17 @@ onMounted(load);
             <form id="category-form" class="flex flex-col gap-4" @submit.prevent="save">
                 <div>
                     <label for="cat-name" :class="ui.label">Nama kategori</label>
-                    <input id="cat-name" v-model="form.name" type="text" :class="ui.input" placeholder="Contoh: Rempah & Herbal" />
+                    <input id="cat-name" v-model="form.name" type="text" :class="[ui.input, errors.name ? ui.invalid : '']" :aria-invalid="!!errors.name" placeholder="Contoh: Rempah & Herbal" />
                     <p v-if="errors.name" :class="ui.error">{{ errors.name[0] }}</p>
                 </div>
                 <div>
                     <label for="cat-desc" :class="ui.label">Deskripsi</label>
-                    <textarea id="cat-desc" v-model="form.description" rows="3" :class="ui.input" />
+                    <textarea id="cat-desc" v-model="form.description" rows="3" :class="[ui.input, errors.description ? ui.invalid : '']" :aria-invalid="!!errors.description" />
+                    <p v-if="errors.description" :class="ui.error" role="alert">{{ errors.description[0] }}</p>
                 </div>
                 <div>
                     <label for="cat-image" :class="ui.label">Gambar (opsional)</label>
-                    <input id="cat-image" type="file" accept="image/jpeg,image/png,image/webp" class="text-sm" @change="onImageChange" />
+                    <input id="cat-image" type="file" accept="image/jpeg,image/png,image/webp" class="text-sm" :aria-invalid="!!errors.image" @change="onImageChange" />
                     <p v-if="errors.image" :class="ui.error">{{ errors.image[0] }}</p>
                 </div>
             </form>
@@ -180,14 +198,5 @@ onMounted(load);
                 <Button type="submit" form="category-form" :disabled="saving">{{ saving ? 'Menyimpan...' : 'Simpan' }}</Button>
             </template>
         </Modal>
-
-        <ConfirmDelete
-            :open="!!toDelete"
-            title="Hapus kategori"
-            :message="`Kategori “${toDelete?.name}” akan dihapus. Kategori yang masih dipakai produk tidak bisa dihapus.`"
-            :loading="deleting"
-            @close="toDelete = null"
-            @confirm="confirmDelete"
-        />
     </AppLayout>
 </template>

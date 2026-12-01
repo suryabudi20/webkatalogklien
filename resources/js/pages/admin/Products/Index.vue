@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import ConfirmDelete from '@/components/admin/ConfirmDelete.vue';
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { confirmAction, useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import Pagination from '@/components/admin/Pagination.vue';
 import StatusBadge from '@/components/admin/StatusBadge.vue';
@@ -22,7 +21,7 @@ const lastPage = ref(1);
 const total = ref(0);
 const search = ref('');
 const status = ref('');
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 
 const toDelete = ref<Product | null>(null);
 const deleting = ref(false);
@@ -63,6 +62,18 @@ function goTo(p: number) {
     load();
 }
 
+async function askDelete(p: Product) {
+    const ok = await confirmAction({
+        title: 'Hapus produk?',
+        text: `Produk “${p.name}” akan dihapus dari katalog.`,
+        confirmText: 'Ya, hapus',
+        danger: true,
+    });
+    if (!ok) return;
+    toDelete.value = p;
+    await confirmDelete();
+}
+
 async function confirmDelete() {
     if (!toDelete.value) return;
     deleting.value = true;
@@ -98,7 +109,6 @@ onMounted(() => {
                 </Button>
             </PageHeader>
 
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <div :class="ui.panel">
                 <div class="flex flex-wrap gap-2 border-b p-3">
@@ -161,8 +171,8 @@ onMounted(() => {
                                         <Button as-child variant="ghost" size="sm" aria-label="Edit">
                                             <Link :href="`/admin/products/${p.id}/edit`"><Pencil class="size-4" /></Link>
                                         </Button>
-                                        <Button variant="ghost" size="sm" aria-label="Hapus" @click="toDelete = p">
-                                            <Trash2 class="size-4 text-red-600" />
+                                        <Button variant="ghost" size="sm" aria-label="Hapus" @click="askDelete(p)">
+                                            <Trash2 class="size-4 text-destructive" />
                                         </Button>
                                     </div>
                                 </td>
@@ -175,14 +185,5 @@ onMounted(() => {
                 <Pagination :page="page" :last-page="lastPage" :total="total" @change="goTo" />
             </div>
         </div>
-
-        <ConfirmDelete
-            :open="!!toDelete"
-            title="Hapus produk"
-            :message="`Produk “${toDelete?.name}” akan dihapus dari katalog. Lanjutkan?`"
-            :loading="deleting"
-            @close="toDelete = null"
-            @confirm="confirmDelete"
-        />
     </AppLayout>
 </template>

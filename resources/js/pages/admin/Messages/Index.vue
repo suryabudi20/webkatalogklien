@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import ConfirmDelete from '@/components/admin/ConfirmDelete.vue';
 import Modal from '@/components/admin/Modal.vue';
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { confirmAction, useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import Pagination from '@/components/admin/Pagination.vue';
 import { Button } from '@/components/ui/button';
@@ -23,7 +22,7 @@ const total = ref(0);
 const unread = ref(0);
 const search = ref('');
 const filter = ref(''); // '' | '0' (belum dibaca) | '1' (sudah dibaca)
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 
 const selected = ref<ContactMessage | null>(null);
 const toDelete = ref<ContactMessage | null>(null);
@@ -90,6 +89,18 @@ async function markUnread(message: ContactMessage) {
     }
 }
 
+async function askDelete(m: ContactMessage) {
+    const ok = await confirmAction({
+        title: 'Hapus pesan?',
+        text: `Pesan dari ${m.name} akan dihapus permanen.`,
+        confirmText: 'Ya, hapus',
+        danger: true,
+    });
+    if (!ok) return;
+    toDelete.value = m;
+    await confirmDelete();
+}
+
 async function confirmDelete() {
     if (!toDelete.value) return;
     deleting.value = true;
@@ -124,7 +135,6 @@ onMounted(load);
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-4 p-4">
             <PageHeader title="Pesan Masuk" :description="unread ? `${unread} pesan belum dibaca.` : 'Semua pesan sudah dibaca.'" />
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <div :class="ui.panel">
                 <div class="flex flex-wrap gap-2 border-b p-3">
@@ -161,7 +171,7 @@ onMounted(load);
                                 <tr v-for="m in items" :key="m.id" class="cursor-pointer hover:bg-muted/30" @click="open(m)">
                                     <td :class="ui.td">
                                         <div class="flex items-center gap-2">
-                                            <span v-if="!m.is_read" class="size-2 shrink-0 rounded-full bg-blue-500" title="Belum dibaca" />
+                                            <span v-if="!m.is_read" class="size-2 shrink-0 rounded-full bg-primary" title="Belum dibaca" />
                                             <span v-else class="size-2 shrink-0" />
                                             <div>
                                                 <p :class="m.is_read ? '' : 'font-semibold'">{{ m.name }}</p>
@@ -196,7 +206,7 @@ onMounted(load);
                 <p class="whitespace-pre-line rounded-lg bg-muted/50 p-3 leading-relaxed">{{ selected.message }}</p>
             </div>
             <template #footer>
-                <Button variant="ghost" class="mr-auto" @click="selected && (toDelete = selected)"><Trash2 class="size-4 text-red-600" /> Hapus</Button>
+                <Button variant="ghost" class="mr-auto" @click="selected && askDelete(selected)"><Trash2 class="size-4 text-destructive" /> Hapus</Button>
                 <Button variant="outline" @click="selected && markUnread(selected)">Tandai belum dibaca</Button>
                 <Button as-child variant="outline">
                     <a :href="whatsappLink" target="_blank" rel="noopener"><MessageCircle class="size-4" /> WhatsApp</a>
@@ -206,14 +216,5 @@ onMounted(load);
                 </Button>
             </template>
         </Modal>
-
-        <ConfirmDelete
-            :open="!!toDelete"
-            title="Hapus pesan"
-            :message="`Pesan dari ${toDelete?.name} akan dihapus permanen.`"
-            :loading="deleting"
-            @close="toDelete = null"
-            @confirm="confirmDelete"
-        />
     </AppLayout>
 </template>

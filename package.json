@@ -36,6 +36,7 @@
         "lucide": "^0.468.0",
         "lucide-vue-next": "^0.468.0",
         "radix-vue": "^1.9.11",
+        "sweetalert2": "^11.26.26",
         "tailwind-merge": "^2.5.5",
         "tailwindcss": "^3.4.1",
         "tailwindcss-animate": "^1.0.7",
@@ -43,6 +44,7 @@
         "vite": "^6.0.3",
         "vue": "^3.5.13",
         "vue-i18n": "^11.4.23",
+        "vue-sonner": "^2.0.9",
         "vue-tsc": "^2.2.0",
         "ziggy-js": "^2.4.2"
     },

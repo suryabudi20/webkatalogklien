@@ -7,7 +7,7 @@ const emit = defineEmits<{ (e: 'change', page: number): void }>();
 </script>
 
 <template>
-    <div v-if="total > 0" class="flex items-center justify-between border-t px-4 py-3 text-sm">
+    <div v-if="total > 0" class="flex items-center justify-between border-t border-border px-4 py-3 text-sm">
         <span class="text-muted-foreground">{{ total }} data · halaman {{ page }} dari {{ lastPage }}</span>
         <div class="flex gap-1">
             <Button variant="outline" size="sm" :disabled="page <= 1" aria-label="Sebelumnya" @click="emit('change', page - 1)">

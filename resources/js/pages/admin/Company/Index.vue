@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import Notice, { type NoticeData } from '@/components/admin/Notice.vue';
+import { useNoticeToast } from '@/lib/notify';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { ApiError, api } from '@/lib/api';
-import { errorMessage, imageUrl, ui } from '@/lib/admin';
+import { errorMessage, focusFirstInvalid, imageUrl, ui } from '@/lib/admin';
 import { type BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
@@ -12,7 +12,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Profil Perusahaan', href: '/admin/company' }];
 
 const loading = ref(true);
-const notice = ref<NoticeData | null>(null);
+const notice = useNoticeToast();
 
 /* ---------- Profil ---------- */
 const profile = reactive<Record<string, string>>({
@@ -91,8 +91,13 @@ function onImageChange(e: Event) {
 }
 
 async function saveProfile() {
-    savingProfile.value = true;
     profileErrors.value = {};
+    if (!profile.company_name.trim()) {
+        profileErrors.value = { company_name: ['Nama perusahaan wajib diisi.'] };
+        focusFirstInvalid();
+        return;
+    }
+    savingProfile.value = true;
 
     const fd = new FormData();
     Object.entries(profile).forEach(([k, v]) => fd.append(k, v));
@@ -104,24 +109,45 @@ async function saveProfile() {
         if (res.data.image_path) currentImage.value = imageUrl(res.data.image_path);
         imageFile.value = null;
     } catch (e) {
-        if (e instanceof ApiError && e.status === 422) profileErrors.value = e.errors;
-        else notice.value = { type: 'error', text: errorMessage(e) };
+        if (e instanceof ApiError && e.status === 422) {
+            profileErrors.value = e.errors;
+            focusFirstInvalid();
+        } else notice.value = { type: 'error', text: errorMessage(e) };
     } finally {
         savingProfile.value = false;
     }
 }
 
 async function saveContact() {
-    savingContact.value = true;
     contactErrors.value = {};
+
+    const problems: Record<string, string[]> = {};
+    if (!contact.office_address.trim()) problems.office_address = ['Alamat kantor wajib diisi.'];
+    if (!contact.phone_number.trim()) problems.phone_number = ['Nomor telepon wajib diisi.'];
+    if (!contact.whatsapp_number.trim()) problems.whatsapp_number = ['Nomor WhatsApp wajib diisi.'];
+    if (!contact.email.trim()) problems.email = ['Email wajib diisi.'];
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim())) problems.email = ['Format email belum benar.'];
+    if (contact.maps_embed_url.trim() && !mapsSrc.value) {
+        problems.maps_embed_url = ['Ini bukan link embed Google Maps. Gunakan Bagikan → Sematkan peta → Salin HTML.'];
+    }
+    if (Object.keys(problems).length) {
+        contactErrors.value = problems;
+        notice.value = { type: 'error', text: 'Ada isian yang belum benar. Periksa kolom yang ditandai merah.' };
+        focusFirstInvalid();
+        return;
+    }
+
+    savingContact.value = true;
     try {
         const res = await api.put<{ message: string; data: { maps_embed_url?: string } }>('/contact-info', { ...contact });
         // simpan hasil pembersihan dari server (kode <iframe> otomatis diambil link-nya)
         contact.maps_embed_url = res.data.maps_embed_url ?? '';
         notice.value = { type: 'success', text: res.message };
     } catch (e) {
-        if (e instanceof ApiError && e.status === 422) contactErrors.value = e.errors;
-        else notice.value = { type: 'error', text: errorMessage(e) };
+        if (e instanceof ApiError && e.status === 422) {
+            contactErrors.value = e.errors;
+            focusFirstInvalid();
+        } else notice.value = { type: 'error', text: errorMessage(e) };
     } finally {
         savingContact.value = false;
     }
@@ -134,7 +160,6 @@ async function saveContact() {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex max-w-4xl flex-col gap-5 p-4">
             <PageHeader title="Profil Perusahaan" description="Informasi ini tampil di halaman About, Kontak, dan footer website." />
-            <Notice :notice="notice" @dismiss="notice = null" />
 
             <p v-if="loading" class="py-10 text-center text-muted-foreground">Memuat data...</p>
 
@@ -148,7 +173,7 @@ async function saveContact() {
 
                     <div>
                         <label for="company_name" :class="ui.label">Nama perusahaan</label>
-                        <input id="company_name" v-model="profile.company_name" type="text" :class="ui.input" />
+                        <input id="company_name" v-model="profile.company_name" type="text" :class="[ui.input, profileErrors.company_name ? ui.invalid : '']" :aria-invalid="!!profileErrors.company_name" />
                         <p v-if="profileErrors.company_name" :class="ui.error">{{ profileErrors.company_name[0] }}</p>
                     </div>
 
@@ -197,24 +222,24 @@ async function saveContact() {
 
                     <div>
                         <label for="office_address" :class="ui.label">Alamat kantor</label>
-                        <textarea id="office_address" v-model="contact.office_address" rows="2" :class="ui.input" />
+                        <textarea id="office_address" v-model="contact.office_address" rows="2" :class="[ui.input, contactErrors.office_address ? ui.invalid : '']" :aria-invalid="!!contactErrors.office_address" />
                         <p v-if="contactErrors.office_address" :class="ui.error">{{ contactErrors.office_address[0] }}</p>
                     </div>
                     <div class="grid gap-4 sm:grid-cols-2">
                         <div>
                             <label for="phone_number" :class="ui.label">Telepon</label>
-                            <input id="phone_number" v-model="contact.phone_number" type="text" :class="ui.input" />
+                            <input id="phone_number" v-model="contact.phone_number" type="text" :class="[ui.input, contactErrors.phone_number ? ui.invalid : '']" :aria-invalid="!!contactErrors.phone_number" />
                             <p v-if="contactErrors.phone_number" :class="ui.error">{{ contactErrors.phone_number[0] }}</p>
                         </div>
                         <div>
                             <label for="whatsapp_number" :class="ui.label">WhatsApp</label>
-                            <input id="whatsapp_number" v-model="contact.whatsapp_number" type="text" :class="ui.input" placeholder="628123456789" />
+                            <input id="whatsapp_number" v-model="contact.whatsapp_number" type="text" :class="[ui.input, contactErrors.whatsapp_number ? ui.invalid : '']" :aria-invalid="!!contactErrors.whatsapp_number" placeholder="628123456789" />
                             <p v-if="contactErrors.whatsapp_number" :class="ui.error">{{ contactErrors.whatsapp_number[0] }}</p>
                         </div>
                     </div>
                     <div>
                         <label for="email" :class="ui.label">Email</label>
-                        <input id="email" v-model="contact.email" type="email" :class="ui.input" />
+                        <input id="email" v-model="contact.email" type="email" :class="[ui.input, contactErrors.email ? ui.invalid : '']" :aria-invalid="!!contactErrors.email" />
                         <p v-if="contactErrors.email" :class="ui.error">{{ contactErrors.email[0] }}</p>
                     </div>
 
@@ -224,7 +249,7 @@ async function saveContact() {
                             id="maps_embed_url"
                             v-model="contact.maps_embed_url"
                             rows="3"
-                            :class="ui.input"
+                            :class="[ui.input, contactErrors.maps_embed_url ? ui.invalid : '']" :aria-invalid="!!contactErrors.maps_embed_url"
                             placeholder='Tempel kode &lt;iframe ...&gt; dari Google Maps, atau link https://www.google.com/maps/embed?pb=...'
                         />
                         <p class="mt-1 text-xs text-muted-foreground">
@@ -233,7 +258,7 @@ async function saveContact() {
                         </p>
                         <p v-if="contactErrors.maps_embed_url" :class="ui.error">{{ contactErrors.maps_embed_url[0] }}</p>
 
-                        <p v-if="contact.maps_embed_url && !mapsSrc" class="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <p v-if="contact.maps_embed_url && !mapsSrc" class="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                             Ini bukan link embed Google Maps, jadi peta tidak akan tampil di website. Gunakan langkah “Sematkan peta” di atas.
                         </p>
                         <iframe
